@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PlanSearch — EIA Cumulative Impact Tool</title>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+
+<style>
+/* ── TOKENS ─────────────────────────────────────────────────────── */
+:root {
+  --bg:#0b0d0f; --s1:#121416; --s2:#181b1e; --s3:#1d2124;
+  --b1:#22272c; --b2:#2d343b; --b3:#3d4750;
+  --green:#00e0a0; --green-d:rgba(0,224,160,.1);
+  --blue:#3b9eff;  --blue-d:rgba(59,158,255,.1);
+  --amber:#ffb020; --amber-d:rgba(255,176,32,.1);
+  --red:#ff4848;   --red-d:rgba(255,72,72,.1);
+  --purple:#b06aff;
+  --t1:#d8e0e8; --t2:#8494a0; --t3:#424f5a;
+  /* EIA tier colours */
+  --eia1:#ff4848; /* confirmed */
+  --eia2:#ffb020; /* likely    */
+  --eia3:#3b9eff; /* possible  */
+  --eia0:#3d4750; /* non-EIA   */
+  /* status colours — used as ring */
+  --approved:#00e0a0;
+  --refused:#ff4848;
+  --pending:#ffb020;
+  --decided:#8494a0;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;overflow:hidden;}
+body{font-family:'JetBrains Mono',monospace;background:var(--bg);color:var(--t1);display:flex;flex-direction:column;font-size:13px;}
+
+/* ── HEADER ─────────────────────────────────────────────────────── */
+#hdr{height:46px;flex-shrink:0;background:var(--s1);border-bottom:1px solid var(--b1);display:flex;align-items:center;padding:0 14px;gap:14px;z-index:1000;}
+.logo{font-family:'Syne',sans-serif;font-weight:800;font-size:16px;color:var(--green);letter-spacing:-.4px;display:flex;align-items:center;gap:7px;}
+.logo-sq{width:18px;height:18px;border:2px solid var(--green);border-radius:3px;display:flex;align-items:center;justify-content:center;}
+.logo-sq svg{width:9px;height:9px;fill:var(--green);}
+.hdr-div{width:1px;height:18px;background:var(--b2);}
+.hdr-sub{font-size:9px;color:var(--t3);text-transform:uppercase;letter-spacing:.1em;}
+.hdr-r{margin-left:auto;display:flex;align-items:center;gap:8px;}
+.pill{font-size:8px;padding:2px 7px;border-radius:2px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
+.pill-g{background:var(--green-d);color:var(--green);border:1px solid rgba(0,224,160,.2);}
+.pill-r{background:var(--red-d);color:var(--red);border:1px solid rgba(255,72,72,.2);}
+.pill-a{background:rgba(100,110,120,.08);color:var(--t3);border:1px solid var(--b1);}
+
+/* ── LAYOUT ─────────────────────────────────────────────────────── */
+#app{display:flex;flex:1;overflow:hidden;}
+
+/* ── LEFT PANEL ─────────────────────────────────────────────────── */
+#side{width:360px;min-width:320px;flex-shrink:0;background:var(--s1);border-right:1px solid var(--b1);display:flex;flex-direction:column;overflow:hidden;}
+.sec{padding:11px 13px;border-bottom:1px solid var(--b1);}
+.lbl{font-size:8px;letter-spacing:.18em;text-transform:uppercase;color:var(--t3);font-weight:700;margin-bottom:8px;}
+
+/* buttons */
+.row2{display:flex;gap:5px;}
+.tbtn{flex:1;padding:6px 7px;background:var(--s2);border:1px solid var(--b1);color:var(--t2);font-family:'JetBrains Mono',monospace;font-size:10px;cursor:pointer;border-radius:3px;transition:all .12s;display:flex;align-items:center;justify-content:center;gap:4px;}
+.tbtn:hover{border-color:var(--b2);color:var(--t1);}
+.tbtn.on{border-color:var(--green);color:var(--green);background:var(--green-d);}
+.tbtn svg{width:11px;height:11px;flex-shrink:0;}
+.drop{margin-top:6px;border:1px dashed var(--b2);border-radius:3px;padding:9px;text-align:center;font-size:10px;color:var(--t3);cursor:pointer;transition:all .15s;}
+.drop:hover,.drop.over{border-color:var(--green);color:var(--green);background:var(--green-d);}
+#fi{display:none;}
+
+/* slider */
+.sl-row{display:flex;align-items:center;gap:7px;margin-top:3px;}
+input[type=range]{-webkit-appearance:none;flex:1;height:3px;background:var(--b2);border-radius:2px;outline:none;cursor:pointer;}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;background:var(--green);border-radius:50%;cursor:pointer;}
+.sv{font-size:11px;color:var(--green);font-weight:700;min-width:40px;text-align:right;}
+
+/* search btn */
+.sbtn{width:100%;margin-top:7px;padding:8px;background:var(--green-d);border:1px solid rgba(0,224,160,.28);color:var(--green);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;cursor:pointer;border-radius:3px;transition:all .15s;display:flex;align-items:center;justify-content:center;gap:5px;letter-spacing:.04em;}
+.sbtn:hover{background:rgba(0,224,160,.18);}
+.sbtn:disabled{opacity:.35;cursor:not-allowed;}
+.sbtn svg{width:11px;height:11px;}
+
+/* filter + sort */
+.si-wrap{position:relative;margin-bottom:7px;}
+.si-wrap svg{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:11px;height:11px;color:var(--t3);}
+.si{width:100%;background:var(--s2);border:1px solid var(--b1);color:var(--t1);font-family:'JetBrains Mono',monospace;font-size:10px;padding:6px 8px 6px 26px;border-radius:3px;outline:none;}
+.si:focus{border-color:var(--b2);}
+.si::placeholder{color:var(--t3);}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:7px;}
+.chip{font-size:9px;padding:2px 7px;border-radius:2px;border:1px solid var(--b1);color:var(--t3);cursor:pointer;font-family:'JetBrains Mono',monospace;background:var(--s2);transition:all .12s;font-weight:500;}
+.chip:hover{border-color:var(--b2);color:var(--t2);}
+.chip.c-eia1{border-color:var(--eia1);color:var(--eia1);background:rgba(255,72,72,.07);}
+.chip.c-eia2{border-color:var(--eia2);color:var(--eia2);background:rgba(255,176,32,.07);}
+.chip.c-eia3{border-color:var(--eia3);color:var(--eia3);background:rgba(59,158,255,.07);}
+.chip.c-eia0{border-color:var(--b3);color:var(--t2);background:var(--s3);}
+.chip.c-st{border-color:var(--blue);color:var(--blue);background:var(--blue-d);}
+.srt-row{display:flex;align-items:center;gap:6px;}
+select{flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t2);font-family:'JetBrains Mono',monospace;font-size:10px;padding:4px 7px;border-radius:3px;outline:none;cursor:pointer;}
+.ctag{font-size:9px;color:var(--t3);white-space:nowrap;}
+.ctag span{color:var(--green);}
+
+/* results */
+#rl{flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--b2) transparent;}
+#rl::-webkit-scrollbar{width:3px;}
+#rl::-webkit-scrollbar-thumb{background:var(--b2);}
+.empty{padding:32px 14px;text-align:center;color:var(--t3);font-size:10px;line-height:2;}
+.ehex{font-size:26px;display:block;margin-bottom:8px;opacity:.25;}
+
+/* cards */
+.card{padding:9px 13px;border-bottom:1px solid var(--b1);cursor:pointer;transition:background .1s;border-left:2px solid transparent;}
+.card:hover{background:var(--s2);}
+.card.sel{background:rgba(0,224,160,.04);border-left-color:var(--green);}
+.c-top{display:flex;align-items:flex-start;gap:5px;margin-bottom:3px;}
+.c-ref{font-size:9px;color:var(--blue);font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ebadge{font-size:8px;padding:1px 5px;border-radius:2px;font-weight:700;letter-spacing:.04em;flex-shrink:0;white-space:nowrap;}
+.eb1{background:rgba(255,72,72,.14);color:var(--eia1);border:1px solid rgba(255,72,72,.28);}
+.eb2{background:rgba(255,176,32,.1);color:var(--eia2);border:1px solid rgba(255,176,32,.22);}
+.eb3{background:rgba(59,158,255,.09);color:var(--eia3);border:1px solid rgba(59,158,255,.2);}
+.c-desc{font-size:10px;color:var(--t1);line-height:1.5;margin-bottom:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.c-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
+.sdot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}
+.c-st{font-size:9px;color:var(--t2);}
+.c-dt{font-size:9px;color:var(--t3);margin-left:auto;}
+.c-lpa{font-size:9px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}
+
+/* summary */
+#sumbar{padding:9px 13px;border-top:1px solid var(--b1);background:var(--s2);flex-shrink:0;display:none;}
+.sum-t{font-size:8px;letter-spacing:.15em;text-transform:uppercase;color:var(--t3);margin-bottom:6px;}
+.sum-g{display:flex;border:1px solid var(--b1);border-radius:3px;overflow:hidden;}
+.sum-c{flex:1;padding:5px 0;text-align:center;border-right:1px solid var(--b1);}
+.sum-c:last-child{border-right:none;}
+.sum-n{font-size:15px;font-family:'Syne',sans-serif;font-weight:700;line-height:1;}
+.sum-l{font-size:8px;color:var(--t3);text-transform:uppercase;letter-spacing:.07em;margin-top:1px;}
+.sc1 .sum-n{color:var(--eia1);}
+.sc2 .sum-n{color:var(--eia2);}
+.sc3 .sum-n{color:var(--eia3);}
+.sc0 .sum-n{color:var(--t1);}
+
+/* ── MAP ────────────────────────────────────────────────────────── */
+#mw{flex:1;position:relative;overflow:hidden;}
+#map{width:100%;height:100%;}
+
+/* map controls */
+#mc{position:absolute;top:11px;right:11px;z-index:400;display:flex;flex-direction:column;gap:4px;}
+.mc{width:32px;height:32px;background:var(--s1);border:1px solid var(--b1);color:var(--t2);cursor:pointer;border-radius:3px;display:flex;align-items:center;justify-content:center;transition:all .12s;font-size:12px;}
+.mc:hover{border-color:var(--b2);color:var(--t1);}
+.mc.on{border-color:var(--green);color:var(--green);}
+
+/* constraint toggle */
+#clayer{position:absolute;top:11px;left:11px;z-index:400;background:var(--s1);border:1px solid var(--b1);border-radius:3px;padding:9px 11px;min-width:170px;}
+#clayer .lbl{margin-bottom:6px;}
+.cl-item{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:10px;color:var(--t2);cursor:pointer;}
+.cl-item:last-child{margin-bottom:0;}
+.cl-item input[type=checkbox]{accent-color:var(--green);cursor:pointer;}
+.cl-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0;}
+
+/* legend */
+#leg{position:absolute;bottom:26px;right:11px;z-index:400;background:var(--s1);border:1px solid var(--b1);border-radius:3px;padding:9px 11px;}
+.leg-t{font-size:8px;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin-bottom:6px;}
+.leg-i{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--t2);margin-bottom:3px;}
+.leg-i:last-child{margin-bottom:0;}
+.leg-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+.leg-sq{width:9px;height:9px;border-radius:2px;flex-shrink:0;}
+.leg-div{margin:6px 0;border-top:1px solid var(--b1);}
+
+/* detail panel */
+#dp{position:absolute;bottom:0;left:0;right:0;background:var(--s1);border-top:2px solid var(--b2);z-index:500;display:none;flex-direction:column;max-height:52%;}
+#dp.open{display:flex;}
+#dp-hdr{padding:9px 13px;border-bottom:1px solid var(--b1);display:flex;align-items:flex-start;gap:9px;flex-shrink:0;}
+#dp-eia{flex-shrink:0;padding-top:2px;}
+#dp-tg{flex:1;min-width:0;}
+#dp-ref{font-size:9px;color:var(--blue);font-weight:700;margin-bottom:2px;}
+#dp-desc{font-size:11px;color:var(--t1);line-height:1.4;}
+#dp-acts{display:flex;gap:5px;flex-shrink:0;}
+.abtn{font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;font-family:'JetBrains Mono',monospace;border:1px solid var(--b2);color:var(--t2);background:var(--s2);transition:all .12s;white-space:nowrap;}
+.abtn:hover{color:var(--t1);border-color:var(--b3);}
+.abtn.p{background:var(--green-d);border-color:rgba(0,224,160,.22);color:var(--green);}
+.xbtn{font-size:9px;padding:3px 8px;border:1px solid var(--b1);color:var(--t3);background:none;cursor:pointer;border-radius:2px;font-family:'JetBrains Mono',monospace;}
+.xbtn:hover{color:var(--t1);border-color:var(--b2);}
+#dp-body{padding:11px 13px;overflow-y:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-content:start;}
+.df label{font-size:8px;color:var(--t3);text-transform:uppercase;letter-spacing:.1em;display:block;margin-bottom:2px;}
+.df p{font-size:10px;color:var(--t1);line-height:1.5;}
+.df.s2{grid-column:span 2;}
+.df.s4{grid-column:span 4;}
+.dl{color:var(--blue);text-decoration:none;font-size:10px;}
+.dl:hover{text-decoration:underline;}
+
+/* ── STATUS BAR ─────────────────────────────────────────────────── */
+#sb{height:21px;flex-shrink:0;background:var(--s1);border-top:1px solid var(--b1);display:flex;align-items:center;padding:0 13px;gap:12px;font-size:9px;color:var(--t3);z-index:1000;}
+.sb-i{display:flex;align-items:center;gap:3px;}
+.sbd{width:4px;height:4px;border-radius:50%;background:var(--t3);}
+.sbd.g{background:var(--green);}
+.sbd.b{background:var(--blue);}
+.sbd.a{background:var(--amber);}
+#sb-coords{margin-left:auto;}
+
+/* loading */
+#lb{position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--green),var(--blue));z-index:9999;transform:scaleX(0);transform-origin:left;transition:transform .2s;}
+#lb.on{animation:lp 1.3s ease-in-out infinite;}
+@keyframes lp{0%{transform:scaleX(0);transform-origin:left}49%{transform:scaleX(1);transform-origin:left}50%{transform:scaleX(1);transform-origin:right}100%{transform:scaleX(0);transform-origin:right}}
+#toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%) translateY(7px);background:var(--s2);border:1px solid var(--b2);color:var(--t1);font-family:'JetBrains Mono',monospace;font-size:10px;padding:6px 13px;border-radius:3px;z-index:9999;opacity:0;transition:all .18s;pointer-events:none;}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0);}
+
+/* leaflet overrides */
+.leaflet-popup-content-wrapper{background:var(--s2)!important;border:1px solid var(--b2)!important;border-radius:3px!important;color:var(--t1)!important;font-family:'JetBrains Mono',monospace!important;font-size:10px!important;box-shadow:0 4px 24px rgba(0,0,0,.6)!important;}
+.leaflet-popup-tip{background:var(--s2)!important;}
+.leaflet-popup-close-button{color:var(--t3)!important;}
+.leaflet-bar a{background:var(--s1)!important;border-color:var(--b1)!important;color:var(--t2)!important;}
+.leaflet-draw-toolbar a{background-color:var(--s1)!important;border-color:var(--b1)!important;}
+.pu-ref{color:var(--blue);font-weight:700;font-size:9px;margin-bottom:2px;}
+.pu-desc{color:var(--t1);margin-bottom:4px;line-height:1.4;max-width:190px;}
+</style>
+</head>
+<body>
+
+<div id="lb"></div>
+
+<!-- HEADER -->
+<div id="hdr">
+  <div class="logo">
+    <div class="logo-sq"><svg viewBox="0 0 10 10"><polygon points="5,1 9,8 1,8"/></svg></div>
+    PlanSearch
+  </div>
+  <div class="hdr-div"></div>
+  <span class="hdr-sub">EIA Cumulative Impact Tool</span>
+  <div class="hdr-r">
+    <span class="pill pill-a" id="api-pill">CHECKING…</span>
+  </div>
+</div>
+
+<div id="app">
+
+  <!-- SIDEBAR -->
+  <div id="side">
+
+    <!-- 1: Site Boundary -->
+    <div class="sec">
+      <div class="lbl">① Site Boundary</div>
+      <div class="row2">
+        <button class="tbtn" id="btn-draw" onclick="startDraw()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12,2 22,20 2,20"/></svg>Draw Polygon
+        </button>
+        <button class="tbtn" onclick="document.getElementById('fi').click()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Upload
+        </button>
+      </div>
+      <div class="drop" id="drop" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="onDrop(event)">
+        Drop GeoJSON or KML file
+      </div>
+      <input type="file" id="fi" accept=".geojson,.json,.kml" onchange="onFile(this)">
+    </div>
+
+    <!-- 2: Search -->
+    <div class="sec">
+      <div class="lbl">② Search Parameters</div>
+      <div class="lbl" style="margin-top:0">Buffer Radius</div>
+      <div class="sl-row">
+        <input type="range" id="buf-sl" min="0" max="2000" value="500" step="50" oninput="onBuf(this.value)">
+        <span class="sv" id="buf-v">500m</span>
+      </div>
+      <button class="sbtn" id="srch-btn" onclick="doSearch()" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        Search Applications
+      </button>
+    </div>
+
+    <!-- 3: Filter -->
+    <div class="sec">
+      <div class="lbl">Filter &amp; Sort</div>
+      <div class="si-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="si" id="si" type="text" placeholder="Ref, description, address…" oninput="applyFilters()">
+      </div>
+      <div class="chips" id="eia-chips">
+        <span class="chip" data-g="eia" data-v="all" onclick="setChip(this,'eia')">All EIA</span>
+        <span class="chip" data-g="eia" data-v="1" onclick="setChip(this,'eia')">● EIA</span>
+        <span class="chip" data-g="eia" data-v="2" onclick="setChip(this,'eia')">● Likely</span>
+        <span class="chip" data-g="eia" data-v="3" onclick="setChip(this,'eia')">● Possible</span>
+        <span class="chip" data-g="eia" data-v="0" onclick="setChip(this,'eia')">Non-EIA</span>
+      </div>
+      <div class="chips" id="st-chips">
+        <span class="chip" data-g="st" data-v="all" onclick="setChip(this,'st')">All Status</span>
+        <span class="chip" data-g="st" data-v="pending" onclick="setChip(this,'st')">Pending</span>
+        <span class="chip" data-g="st" data-v="approved" onclick="setChip(this,'st')">Approved</span>
+        <span class="chip" data-g="st" data-v="refused" onclick="setChip(this,'st')">Refused</span>
+      </div>
+      <div class="srt-row">
+        <select id="srt" onchange="applyFilters()">
+          <option value="eia">EIA first</option>
+          <option value="date-d">Newest first</option>
+          <option value="date-a">Oldest first</option>
+          <option value="status">By status</option>
+          <option value="alpha">Alphabetical</option>
+        </select>
+        <span class="ctag"><span id="ct">0</span> results</span>
+      </div>
+    </div>
+
+    <!-- Results list -->
+    <div id="rl">
+      <div class="empty"><span class="ehex">⬡</span>Draw or upload your<br>proposed site boundary,<br>then click Search Applications.</div>
+    </div>
+
+    <!-- Cumulative summary -->
+    <div id="sumbar">
+      <div class="sum-t">Cumulative EIA Assessment</div>
+      <div class="sum-g">
+        <div class="sum-c sc1"><div class="sum-n" id="sn1">0</div><div class="sum-l">EIA</div></div>
+        <div class="sum-c sc2"><div class="sum-n" id="sn2">0</div><div class="sum-l">Likely</div></div>
+        <div class="sum-c sc3"><div class="sum-n" id="sn3">0</div><div class="sum-l">Possible</div></div>
+        <div class="sum-c sc0"><div class="sum-n" id="sn0">0</div><div class="sum-l">Total</div></div>
+      </div>
+    </div>
+
+  </div><!-- /side -->
+
+  <!-- MAP AREA -->
+  <div id="mw">
+    <div id="map"></div>
+
+    <!-- map controls -->
+    <div id="mc">
+      <button class="mc" id="mc-sat" title="Toggle satellite" onclick="toggleSat()">🛰</button>
+      <button class="mc" title="Zoom to site" onclick="zoomSite()">⊡</button>
+      <button class="mc" title="Clear all" onclick="clearAll()">✕</button>
+    </div>
+
+    <!-- constraint layer toggles -->
+    <div id="clayer">
+      <div class="lbl">Constraint Layers</div>
+      <label class="cl-item"><input type="checkbox" id="cl-ca" onchange="toggleConstraint('conservation-area',this.checked,'#a855f7')"><span class="cl-swatch" style="background:rgba(168,85,247,.5);border:1px solid #a855f7;"></span>Conservation Areas</label>
+      <label class="cl-item"><input type="checkbox" id="cl-aw" onchange="toggleConstraint('ancient-woodland',this.checked,'#22c55e')"><span class="cl-swatch" style="background:rgba(34,197,94,.4);border:1px solid #22c55e;"></span>Ancient Woodland</label>
+      <label class="cl-item"><input type="checkbox" id="cl-fl" onchange="toggleConstraint('flood-risk-zone',this.checked,'#3b9eff')"><span class="cl-swatch" style="background:rgba(59,158,255,.35);border:1px solid #3b9eff;"></span>Flood Risk Zones</label>
+      <label class="cl-item"><input type="checkbox" id="cl-gb" onchange="toggleConstraint('green-belt',this.checked,'#84cc16')"><span class="cl-swatch" style="background:rgba(132,204,22,.35);border:1px solid #84cc16;"></span>Green Belt</label>
+      <label class="cl-item"><input type="checkbox" id="cl-ss" onchange="toggleConstraint('site-of-special-scientific-interest',this.checked,'#f97316')"><span class="cl-swatch" style="background:rgba(249,115,22,.35);border:1px solid #f97316;"></span>SSSI</label>
+      <label class="cl-item"><input type="checkbox" id="cl-lb" onchange="toggleConstraint('listed-building',this.checked,'#f59e0b')"><span class="cl-swatch" style="background:rgba(245,158,11,.5);border:1px solid #f59e0b;"></span>Listed Buildings</label>
+      <label class="cl-item"><input type="checkbox" id="cl-sm" onchange="toggleConstraint('scheduled-monument',this.checked,'#ef4444')"><span class="cl-swatch" style="background:rgba(239,68,68,.4);border:1px solid #ef4444;"></span>Scheduled Monuments</label>
+    </div>
+
+    <!-- legend -->
+    <div id="leg">
+      <div class="leg-t">Applications</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--eia1)"></div>EIA (confirmed)</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--eia2)"></div>EIA Likely</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--eia3)"></div>EIA Possible</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--eia0)"></div>Non-EIA</div>
+      <div class="leg-div"></div>
+      <div class="leg-t">Status (ring)</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--approved);border-radius:0"></div>Approved</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--refused);border-radius:0"></div>Refused</div>
+      <div class="leg-i"><div class="leg-dot" style="background:var(--pending);border-radius:0"></div>Pending</div>
+    </div>
+
+    <!-- DETAIL PANEL -->
+    <div id="dp">
+      <div id="dp-hdr">
+        <div id="dp-eia"></div>
+        <div id="dp-tg">
+          <div id="dp-ref"></div>
+          <div id="dp-desc"></div>
+        </div>
+        <div id="dp-acts">
+          <a class="abtn p" id="dp-link" href="#" target="_blank" style="display:none">View Portal ↗</a>
+          <button class="xbtn" onclick="closeDetail()">✕</button>
+        </div>
+      </div>
+      <div id="dp-body"></div>
+    </div>
+
+  </div><!-- /mw -->
+</div><!-- /app -->
+
+<!-- STATUS BAR -->
+<div id="sb">
+  <div class="sb-i"><div class="sbd" id="sd-api"></div><span id="st-api">Checking…</span></div>
+  <div class="sb-i"><div class="sbd" id="sd-site"></div><span id="st-site">No boundary</span></div>
+  <div class="sb-i" id="sb-res" style="display:none"><div class="sbd b"></div><span id="st-res"></span></div>
+  <span id="sb-coords">—</span>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ════════════════════════════════════════════════════════════════
+// CONFIG — update WORKER_URL after deploying the Cloudflare Worker
+// ════════════════════════════════════════════════════════════════
+const WORKER_URL = 'https://plansearch-worker.YOUR-SUBDOMAIN.workers.dev';
+// During local dev with `wrangler dev`, use:
+// const WORKER_URL = 'http://localhost:8787';
+
+// ════════════════════════════════════════════════════════════════
+// MAP
+// ════════════════════════════════════════════════════════════════
+const map = L.map('map',{center:[52.5,-1.5],zoom:6,zoomControl:false});
+L.control.zoom({position:'bottomright'}).addTo(map);
+
+const darkTile = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'©CartoDB',maxZoom:19}).addTo(map);
+const satTile  = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'©Esri',maxZoom:19});
+let sat=false;
+function toggleSat(){sat=!sat;sat?(map.removeLayer(darkTile),satTile.addTo(map)):(map.removeLayer(satTile),darkTile.addTo(map));document.getElementById('mc-sat').classList.toggle('on',sat);}
+
+map.on('mousemove',e=>{document.getElementById('sb-coords').textContent=`${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;});
+
+// ════════════════════════════════════════════════════════════════
+// STATE
+// ════════════════════════════════════════════════════════════════
+let siteFeature=null, siteLayer=null, bufLayer=null;
+let allResults=[], filtered=[];
+let fEia='all', fSt='all', bufM=500;
+const mkLayer=L.layerGroup().addTo(map);
+const mkMap=new Map();
+const constraintLayers={};
+const drawnItems=new L.FeatureGroup().addTo(map);
+
+// Draw control
+const DC=new L.Control.Draw({draw:{polygon:{shapeOptions:{color:'#00e0a0',weight:2,fillOpacity:.06,fillColor:'#00e0a0'}},polyline:false,rectangle:false,circle:false,marker:false,circlemarker:false},edit:{featureGroup:drawnItems}});
+map.addControl(DC);
+map.on(L.Draw.Event.CREATED,e=>{drawnItems.clearLayers();e.layer.setStyle({color:'#00e0a0',weight:2,fillOpacity:.06,fillColor:'#00e0a0'});drawnItems.addLayer(e.layer);setSite(e.layer.toGeoJSON());document.getElementById('btn-draw').classList.remove('on');});
+
+// ════════════════════════════════════════════════════════════════
+// SITE LOADING
+// ════════════════════════════════════════════════════════════════
+function startDraw(){document.getElementById('btn-draw').classList.add('on');new L.Draw.Polygon(map,{shapeOptions:{color:'#00e0a0',weight:2,fillOpacity:.06,fillColor:'#00e0a0'}}).enable();toast('Click to add vertices · Double-click to finish');}
+function onFile(inp){const f=inp.files[0];if(f)loadFile(f);inp.value='';}
+function onDrop(e){e.preventDefault();document.getElementById('drop').classList.remove('over');const f=e.dataTransfer.files[0];if(f)loadFile(f);}
+
+function loadFile(f){
+  const r=new FileReader();
+  r.onload=ev=>{
+    try{
+      let gj=f.name.toLowerCase().endsWith('.kml')?kml2gj(new DOMParser().parseFromString(ev.target.result,'text/xml')):JSON.parse(ev.target.result);
+      setSite(normGJ(gj));toast(`Loaded: ${f.name}`);
+    }catch(e){toast('Error reading file — use GeoJSON or KML polygon');}
+  };
+  r.readAsText(f);
+}
+
+function normGJ(gj){
+  if(!gj)return null;
+  if(gj.type==='FeatureCollection')return gj.features[0];
+  if(gj.type==='Polygon'||gj.type==='MultiPolygon')return{type:'Feature',geometry:gj,properties:{}};
+  return gj;
+}
+
+function kml2gj(doc){
+  const ce=doc.getElementsByTagName('coordinates');
+  if(!ce.length)throw new Error('No coordinates');
+  const coords=ce[0].textContent.trim().split(/\s+/).map(c=>{const p=c.split(',');return[parseFloat(p[0]),parseFloat(p[1])];}).filter(c=>!isNaN(c[0]));
+  return{type:'Feature',geometry:{type:'Polygon',coordinates:[coords]},properties:{}};
+}
+
+function setSite(f){
+  if(!f||!f.geometry){toast('Could not parse geometry');return;}
+  clearSiteLayers();
+  siteFeature=f;
+  siteLayer=L.geoJSON(f,{style:{color:'#00e0a0',weight:2.5,fillColor:'#00e0a0',fillOpacity:.06}}).addTo(map);
+  updateBuf();
+  map.fitBounds(siteLayer.getBounds(),{padding:[50,50]});
+  document.getElementById('srch-btn').disabled=false;
+  setStatus('site',true,'Boundary loaded');
+}
+
+function clearSiteLayers(){
+  if(siteLayer){map.removeLayer(siteLayer);siteLayer=null;}
+  if(bufLayer){map.removeLayer(bufLayer);bufLayer=null;}
+}
+
+// ════════════════════════════════════════════════════════════════
+// BUFFER
+// ════════════════════════════════════════════════════════════════
+function onBuf(v){bufM=parseInt(v);document.getElementById('buf-v').textContent=v+'m';if(siteFeature)updateBuf();}
+function updateBuf(){
+  if(bufLayer){map.removeLayer(bufLayer);bufLayer=null;}
+  if(!siteFeature||bufM<=0)return;
+  const buf=turf.buffer(siteFeature,bufM/1000,{units:'kilometers'});
+  bufLayer=L.geoJSON(buf,{style:{color:'#3b9eff',weight:1.5,dashArray:'5 4',fillOpacity:.03,fillColor:'#3b9eff'}}).addTo(map);
+}
+
+// ════════════════════════════════════════════════════════════════
+// SEARCH — uses planit via Cloudflare Worker
+// ════════════════════════════════════════════════════════════════
+async function doSearch(){
+  if(!siteFeature){toast('No boundary defined');return;}
+  setLoading(true);
+  clearResults();
+
+  // Build GeoJSON polygon string for planit's boundary= param
+  const geom=siteFeature.geometry;
+  let ring=geom.type==='Polygon'?geom.coordinates[0]:geom.type==='MultiPolygon'?geom.coordinates[0][0]:null;
+  if(!ring){toast('Cannot parse polygon');setLoading(false);return;}
+
+  // If buffer > 0, use buffered polygon for the search area
+  let searchRing=ring;
+  if(bufM>0){
+    const buf=turf.buffer(siteFeature,bufM/1000,{units:'kilometers'});
+    searchRing=buf.geometry.coordinates[0];
+  }
+
+  const boundary=JSON.stringify({type:'Polygon',coordinates:[searchRing]});
+
+  const params=new URLSearchParams({
+    boundary,
+    pg_sz:'100',
+    // EIA-scale filter: fetch all sizes, we classify client-side
+  });
+
+  try{
+    const resp=await fetch(`${WORKER_URL}/worker/planit?${params}`);
+    if(!resp.ok)throw new Error(`Worker returned ${resp.status}`);
+    const gj=await resp.json();
+    const features=gj.features||[];
+
+    allResults=features.map(f=>enrichFeature(f));
+    updateSummary();
+    applyFilters();
+    renderMarkers();
+    setStatus('res',true,`${allResults.length} applications`);
+    document.getElementById('sb-res').style.display='';
+    toast(`Found ${allResults.length} applications in search area`);
+
+  }catch(err){
+    console.error(err);
+    toast(`Search failed: ${err.message}`);
+    document.getElementById('rl').innerHTML=`<div class="empty"><span class="ehex">⚠</span>Search failed.<br><br>${err.message}<br><br>Check WORKER_URL in the HTML<br>and ensure the Worker is deployed.</div>`;
+  }
+  setLoading(false);
+}
+
+// ════════════════════════════════════════════════════════════════
+// EIA CLASSIFICATION
+// Uses planit's app_type, app_size fields + description keywords
+// Returns 1 (EIA confirmed), 2 (likely), 3 (possible), 0 (non-EIA)
+// ════════════════════════════════════════════════════════════════
+const EIA_CONFIRMED_TYPES=['eia-screening','eia-scoping','environmental-impact-assessment','development-consent-order'];
+const EIA_LIKELY_TYPES=['major','outline','major-application','hybrid'];
+const EIA_KW_CONFIRMED=['environmental statement','environmental impact assessment','eia ','non-technical summary','screening opinion','scoping opinion',' es ','environmental report'];
+const EIA_KW_POSSIBLE=['wind farm','wind turbine','solar farm','solar park','battery storage','energy from waste','waste management','waste water','sewage treatment','data centre','logistics hub','distribution centre','quarry','mineral extraction','opencast','marina','harbour','airport','airfield','motorway','dual carriageway','trunk road','retail park','superstore','care home beds','dwellings','residential units','apartments','student accommodation','hotel beds','mixed use','mixed-use','business park','industrial estate','science park'];
+
+function classifyEIA(f){
+  const p=f.properties||{};
+  const type=((p.app_type)||'').toLowerCase();
+  const size=((p.app_size)||'').toLowerCase();
+  const desc=((p.description)||'').toLowerCase();
+
+  if(EIA_CONFIRMED_TYPES.some(t=>type.includes(t)))return 1;
+  if(EIA_KW_CONFIRMED.some(k=>desc.includes(k)))return 1;
+  if(EIA_LIKELY_TYPES.some(t=>type.includes(t)))return 2;
+  if(size==='large'||size==='major')return 2;
+  if(EIA_KW_POSSIBLE.some(k=>desc.includes(k)))return 3;
+  return 0;
+}
+
+const EIA_LABELS={1:'EIA',2:'EIA Likely',3:'EIA Possible',0:null};
+const EIA_CSS={1:'eb1',2:'eb2',3:'eb3',0:null};
+const EIA_FILL={1:'#ff4848',2:'#ffb020',3:'#3b9eff',0:'#3d4750'};
+const STATUS_RING={approved:'#00e0a0',refused:'#ff4848',pending:'#ffb020',decided:'#8494a0'};
+
+function classifyStatus(p){
+  const st=((p.app_state)||'').toLowerCase();
+  const dt=p.decided_date;
+  if(st.includes('approv')||st.includes('grant')||st.includes('permiss'))return 'approved';
+  if(st.includes('refus')||st.includes('reject'))return 'refused';
+  if(st.includes('withdraw'))return 'withdrawn';
+  if(dt&&dt.length>3)return 'decided';
+  return 'pending';
+}
+
+function enrichFeature(f){
+  const p=f.properties||{};
+  const eia=classifyEIA(f);
+  const status=classifyStatus(p);
+  const lat=p.location_y||f.geometry?.coordinates?.[1];
+  const lng=p.location_x||f.geometry?.coordinates?.[0];
+  return{...f,_eia:eia,_eiaLabel:EIA_LABELS[eia],_eiaCss:EIA_CSS[eia],_status:status,_lat:lat?parseFloat(lat):null,_lng:lng?parseFloat(lng):null};
+}
+
+// ════════════════════════════════════════════════════════════════
+// FILTERS
+// ════════════════════════════════════════════════════════════════
+function setChip(el,g){
+  document.querySelectorAll(`[data-g="${g}"]`).forEach(c=>c.className='chip');
+  const v=el.dataset.v;
+  if(g==='eia'){fEia=v;if(v!=='all')el.classList.add(`c-eia${v}`);}
+  else{fSt=v;if(v!=='all')el.classList.add('c-st');}
+  applyFilters();
+}
+
+function applyFilters(){
+  const q=document.getElementById('si').value.toLowerCase();
+  const srt=document.getElementById('srt').value;
+
+  filtered=allResults.filter(f=>{
+    const p=f.properties||{};
+    const txt=`${p.reference||p.uid||''} ${p.description||''} ${p.postcode||''} ${p.area_name||''}`.toLowerCase();
+    if(q&&!txt.includes(q))return false;
+    if(fEia!=='all'&&String(f._eia)!==String(fEia))return false;
+    if(fSt!=='all'&&f._status!==fSt)return false;
+    return true;
+  });
+
+  const so={1:0,2:1,3:2,0:3};
+  const ss={pending:0,approved:1,refused:2,decided:3,withdrawn:4};
+  filtered.sort((a,b)=>{
+    if(srt==='eia')return(so[a._eia]||3)-(so[b._eia]||3);
+    if(srt==='date-d')return((b.properties?.decided_date||b.properties?.start_date||'')).localeCompare((a.properties?.decided_date||a.properties?.start_date||''));
+    if(srt==='date-a')return((a.properties?.decided_date||a.properties?.start_date||'')).localeCompare((b.properties?.decided_date||b.properties?.start_date||''));
+    if(srt==='status')return(ss[a._status]||9)-(ss[b._status]||9);
+    if(srt==='alpha')return(a.properties?.description||'').localeCompare(b.properties?.description||'');
+    return 0;
+  });
+
+  document.getElementById('ct').textContent=filtered.length;
+  renderList();
+  updateMarkerOpacity();
+}
+
+// ════════════════════════════════════════════════════════════════
+// RENDER LIST
+// ════════════════════════════════════════════════════════════════
+function renderList(){
+  const el=document.getElementById('rl');
+  if(!filtered.length){el.innerHTML='<div class="empty"><span class="ehex">◌</span>No matching applications.</div>';return;}
+  el.innerHTML=filtered.map((f,i)=>{
+    const p=f.properties||{};
+    const ref=p.uid||p.reference||p.name||'—';
+    const desc=(p.description||'No description').substring(0,140);
+    const date=(p.decided_date||p.start_date||'').substring(0,7)||'—';
+    const lpa=(p.area_name||'').substring(0,30);
+    const badge=f._eiaLabel?`<span class="ebadge ${f._eiaCss}">${f._eiaLabel}</span>`:'';
+    return`<div class="card" id="c-${i}" onclick="selectApp(${i})">
+      <div class="c-top"><span class="c-ref">${ref}</span>${badge}</div>
+      <div class="c-desc">${desc}${p.description&&p.description.length>140?'…':''}</div>
+      <div class="c-meta">
+        <div class="sdot" style="background:${STATUS_RING[f._status]||'var(--b3)'}"></div>
+        <span class="c-st">${cap(f._status)}</span>
+        ${lpa?`<span class="c-lpa">${lpa}</span>`:''}
+        <span class="c-dt">${date}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function cap(s){return s?s[0].toUpperCase()+s.slice(1):'';}
+
+// ════════════════════════════════════════════════════════════════
+// SELECT + DETAIL PANEL
+// ════════════════════════════════════════════════════════════════
+function selectApp(i){
+  const f=filtered[i];if(!f)return;
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('sel'));
+  const card=document.getElementById(`c-${i}`);
+  if(card){card.classList.add('sel');card.scrollIntoView({block:'nearest',behavior:'smooth'});}
+  if(f._lat&&f._lng)map.flyTo([f._lat,f._lng],Math.max(map.getZoom(),15),{duration:.7});
+  showDetail(f);
+}
+
+function showDetail(f){
+  const p=f.properties||{};
+  document.getElementById('dp-ref').textContent=p.uid||p.reference||p.name||'—';
+  document.getElementById('dp-desc').textContent=p.description||'No description';
+  document.getElementById('dp-eia').innerHTML=f._eiaLabel?`<span class="ebadge ${f._eiaCss}" style="font-size:9px;padding:2px 7px">${f._eiaLabel}</span>`:'';
+
+  const lnk=document.getElementById('dp-link');
+  if(p.url){lnk.href=p.url;lnk.style.display='';}else{lnk.style.display='none';}
+
+  document.getElementById('dp-body').innerHTML=`
+    <div class="df"><label>Status</label><p style="display:flex;align-items:center;gap:4px"><span style="width:7px;height:7px;border-radius:50%;background:${STATUS_RING[f._status]||'var(--b3)'};display:inline-block"></span>${cap(f._status)}</p></div>
+    <div class="df"><label>App Type</label><p>${p.app_type||'—'}</p></div>
+    <div class="df"><label>Size</label><p>${p.app_size||'—'}</p></div>
+    <div class="df"><label>LPA</label><p>${p.area_name||'—'}</p></div>
+    <div class="df s2"><label>Reference</label><p>${p.uid||p.reference||'—'}</p></div>
+    <div class="df s2"><label>EIA Classification</label><p>${f._eiaLabel||'Not identified as EIA'}</p></div>
+    <div class="df"><label>Start Date</label><p>${p.start_date||'—'}</p></div>
+    <div class="df"><label>Decided Date</label><p>${p.decided_date||'—'}</p></div>
+    <div class="df"><label>Last Changed</label><p>${p.last_changed||'—'}</p></div>
+    <div class="df"><label>Postcode</label><p>${p.postcode||'—'}</p></div>
+    <div class="df s4"><label>Description</label><p>${p.description||'—'}</p></div>
+    ${p.url?`<div class="df s2"><label>Portal Link</label><p><a class="dl" href="${p.url}" target="_blank">${p.url.substring(0,60)}… ↗</a></p></div>`:''}
+  `;
+  document.getElementById('dp').classList.add('open');
+}
+
+function closeDetail(){
+  document.getElementById('dp').classList.remove('open');
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('sel'));
+}
+
+// ════════════════════════════════════════════════════════════════
+// MAP MARKERS
+// ════════════════════════════════════════════════════════════════
+function renderMarkers(){
+  mkLayer.clearLayers();mkMap.clear();
+  allResults.forEach((f,i)=>{
+    if(!f._lat||!f._lng)return;
+    const p=f.properties||{};
+    const fill=EIA_FILL[f._eia];
+    const ring=STATUS_RING[f._status]||'#8494a0';
+    const r=f._eia===1?8:f._eia===2?7:6;
+    const m=L.circleMarker([f._lat,f._lng],{radius:r,fillColor:fill,color:ring,weight:2,fillOpacity:.85,opacity:1});
+    const desc=(p.description||'').substring(0,90);
+    m.bindPopup(`<div class="pu-ref">${p.uid||p.reference||'—'}</div><div class="pu-desc">${desc}${desc.length>=90?'…':''}</div>${f._eiaLabel?`<div style="margin-bottom:3px"><span class="ebadge ${f._eiaCss}">${f._eiaLabel}</span></div>`:''}<div style="font-size:9px;color:var(--t3)">${cap(f._status)} · ${(p.decided_date||p.start_date||'').substring(0,7)||'—'}</div>`,{maxWidth:220});
+    m.on('click',()=>{const fi=filtered.findIndex(r=>r===f);if(fi>=0)selectApp(fi);});
+    mkLayer.addLayer(m);mkMap.set(i,m);
+  });
+}
+
+function updateMarkerOpacity(){
+  const vis=new Set(filtered.map(f=>allResults.indexOf(f)));
+  mkMap.forEach((m,i)=>{
+    m.setStyle({fillOpacity:vis.has(i)?.85:.1,opacity:vis.has(i)?1:.25});
+  });
+}
+
+// ════════════════════════════════════════════════════════════════
+// CONSTRAINT LAYERS — planning.data.gov.uk (via Worker proxy)
+// ════════════════════════════════════════════════════════════════
+const CONSTRAINT_COLORS={
+  'conservation-area':'#a855f7','ancient-woodland':'#22c55e','flood-risk-zone':'#3b9eff',
+  'green-belt':'#84cc16','site-of-special-scientific-interest':'#f97316',
+  'listed-building':'#f59e0b','scheduled-monument':'#ef4444',
+};
+
+async function toggleConstraint(ds,on,color){
+  if(!on){
+    if(constraintLayers[ds]){map.removeLayer(constraintLayers[ds]);delete constraintLayers[ds];}
+    return;
+  }
+  if(!siteFeature){toast('Load a site boundary first');return;}
+
+  const b=siteLayer.getBounds().pad(.3);
+  const bbox=`${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`;
+  const url=`${WORKER_URL}/worker/dluhc/entity.json?dataset=${ds}&bbox=${bbox}&limit=100`;
+
+  try{
+    const r=await fetch(url);
+    const d=await r.json();
+    const ents=d.entities||d.results||[];
+    if(!ents.length){toast(`No ${ds} in this area`);document.getElementById(`cl-${ds.substring(0,2)}`).checked=false;return;}
+
+    const layer=L.layerGroup();
+    ents.forEach(e=>{
+      if(e.geometry&&e.geometry.includes('POLYGON')){
+        try{
+          const gj=wkt2gj(e.geometry);
+          L.geoJSON(gj,{style:{color,weight:1.5,fillColor:color,fillOpacity:.15,dashArray:'3 3'}}).addTo(layer);
+        }catch(_){}
+      }else if(e.point){
+        const m=e.point.match(/POINT\s*\(([^\s)]+)\s+([^\s)]+)\)/i);
+        if(m)L.circleMarker([parseFloat(m[2]),parseFloat(m[1])],{radius:5,fillColor:color,color,weight:1,fillOpacity:.7}).addTo(layer);
+      }
+    });
+    constraintLayers[ds]=layer;
+    layer.addTo(map);
+    toast(`Loaded ${ents.length} ${ds} features`);
+  }catch(err){
+    toast(`Failed to load ${ds}: ${err.message}`);
+    document.getElementById(`cl-${ds.substring(0,2)}`).checked=false;
+  }
+}
+
+// Simple WKT POLYGON → GeoJSON converter
+function wkt2gj(wkt){
+  const mp=wkt.match(/^MULTIPOLYGON\s*\(\(\((.+)\)\)\)$/i);
+  const sp=wkt.match(/^POLYGON\s*\(\((.+)\)\)$/i);
+  if(sp){
+    const coords=sp[1].split(',').map(p=>{const[x,y]=p.trim().split(/\s+/);return[parseFloat(x),parseFloat(y)];});
+    return{type:'Feature',geometry:{type:'Polygon',coordinates:[coords]},properties:{}};
+  }
+  if(mp){
+    const coords=mp[1].split(',').map(p=>{const[x,y]=p.trim().split(/\s+/);return[parseFloat(x),parseFloat(y)];});
+    return{type:'Feature',geometry:{type:'Polygon',coordinates:[coords]},properties:{}};
+  }
+  // Fallback: try to extract first polygon ring
+  const any=wkt.match(/\(\(([^)]+)\)\)/);
+  if(any){
+    const coords=any[1].split(',').map(p=>{const[x,y]=p.trim().split(/\s+/);return[parseFloat(x),parseFloat(y)];});
+    return{type:'Feature',geometry:{type:'Polygon',coordinates:[coords]},properties:{}};
+  }
+  throw new Error('Cannot parse WKT: '+wkt.substring(0,60));
+}
+
+// ════════════════════════════════════════════════════════════════
+// SUMMARY BAR
+// ════════════════════════════════════════════════════════════════
+function updateSummary(){
+  const c={1:0,2:0,3:0};
+  allResults.forEach(f=>{if(c[f._eia]!==undefined)c[f._eia]++;});
+  document.getElementById('sn1').textContent=c[1];
+  document.getElementById('sn2').textContent=c[2];
+  document.getElementById('sn3').textContent=c[3];
+  document.getElementById('sn0').textContent=allResults.length;
+  document.getElementById('sumbar').style.display='';
+}
+
+// ════════════════════════════════════════════════════════════════
+// UTILITIES
+// ════════════════════════════════════════════════════════════════
+function clearResults(){
+  allResults=[];filtered=[];
+  mkLayer.clearLayers();mkMap.clear();
+  document.getElementById('rl').innerHTML='<div class="empty" style="padding:20px;color:var(--t3)">Searching…</div>';
+  document.getElementById('ct').textContent='0';
+  document.getElementById('sumbar').style.display='none';
+  document.getElementById('sb-res').style.display='none';
+  closeDetail();
+}
+
+function clearAll(){
+  clearSiteLayers();clearResults();
+  drawnItems.clearLayers();
+  siteFeature=null;
+  Object.values(constraintLayers).forEach(l=>map.removeLayer(l));
+  Object.keys(constraintLayers).forEach(k=>delete constraintLayers[k]);
+  document.querySelectorAll('#clayer input[type=checkbox]').forEach(cb=>cb.checked=false);
+  document.getElementById('srch-btn').disabled=true;
+  document.getElementById('rl').innerHTML='<div class="empty"><span class="ehex">⬡</span>Draw or upload your<br>proposed site boundary,<br>then click Search Applications.</div>';
+  setStatus('site',false,'No boundary');
+  document.getElementById('sd-site').className='sbd';
+}
+
+function zoomSite(){if(siteLayer)map.fitBounds(siteLayer.getBounds(),{padding:[60,60]});}
+function setLoading(on){document.getElementById('lb').classList.toggle('on',on);document.getElementById('srch-btn').disabled=on;}
+
+function toast(msg,dur=3500){
+  const t=document.getElementById('toast');
+  t.textContent=msg;t.classList.add('on');
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),dur);
+}
+
+function setStatus(k,active,text){
+  if(k==='api'){
+    document.getElementById('st-api').textContent=text;
+    document.getElementById('sd-api').className='sbd'+(active?' g':'');
+    document.getElementById('api-pill').className='pill '+(active?'pill-g':'pill-r');
+    document.getElementById('api-pill').textContent=active?'API OK':'OFFLINE';
+  }
+  if(k==='site'){document.getElementById('st-site').textContent=text;document.getElementById('sd-site').className='sbd'+(active?' g':'');}
+  if(k==='res'){document.getElementById('st-res').textContent=text;}
+}
+
+// ════════════════════════════════════════════════════════════════
+// HEALTH CHECK on load
+// ════════════════════════════════════════════════════════════════
+async function checkHealth(){
+  try{
+    const r=await fetch(`${WORKER_URL}/worker/health`,{signal:AbortSignal.timeout(6000)});
+    if(r.ok){const d=await r.json();setStatus('api',d.ok,`planit · ${d.upstreams?.planit?.ms||'?'}ms`);}
+    else throw new Error('not ok');
+  }catch(e){
+    setStatus('api',false,'Worker offline');
+    document.getElementById('rl').innerHTML=`<div class="empty"><span class="ehex">⚠</span><strong style="color:var(--amber)">Worker not deployed yet.</strong><br><br>See README.md for<br>setup instructions.</div>`;
+  }
+}
+checkHealth();
+</script>
+</body>
+</html>
